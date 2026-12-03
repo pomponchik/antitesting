@@ -1,13 +1,13 @@
 from typing import List
 
-from pytest import Session, Config, hookimpl
+import pytest
 
-from antitesting.state import collector
 from antitesting.protocols.item import ItemProtocol
+from antitesting.state import collector
 
 
-@hookimpl
-def pytest_collection_modifyitems(session: Session, config: Config, items: List[ItemProtocol]) -> None:
+@pytest.hookimpl
+def pytest_collection_modifyitems(items: List[ItemProtocol]) -> None:
     collector.check_unique_test_names(items)
 
     forbidden_ids = [index for index, item in enumerate(items) if item in collector]

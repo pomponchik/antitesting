@@ -1,5 +1,8 @@
+import pytest
+
+
 def test_forbidden_test_1():
-    assert False
+    pytest.fail('Disabled test ran')
 
 
 def test_forbidden_test_2():
@@ -7,32 +10,32 @@ def test_forbidden_test_2():
 
 
 def test_forbidden_test_3():
-    assert False
+    pytest.fail('Disabled test ran')
 
 
 def test_forbidden_test_4():
-    assert False
+    pytest.fail('Disabled test ran')
 
 
 def test_forbidden_test_5():
-    assert False
+    pytest.fail('Disabled test ran')
 
 
 def test_forbidden_test_6():
-    assert False
+    pytest.fail('Disabled test ran')
 
 
 def test_forbidden_test_7():
-    assert False
+    pytest.fail('Disabled test ran')
 
 
 def test_forbidden_test_8():
-    assert False
+    pytest.fail('Disabled test ran')
 
 
 def test_forbidden_test_9():
-    assert False
+    pytest.fail('Disabled test ran')
 
 
 def test_forbidden_test_10():
-    assert False
+    pytest.fail('Disabled test ran')

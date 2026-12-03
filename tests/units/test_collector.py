@@ -1,13 +1,13 @@
 import re
 import subprocess
-from datetime import datetime, date
+from datetime import date, datetime
 
 import pytest
 
 import antitesting
 from antitesting.collector import DisabledTestsCollector
-from antitesting.specification import Specification
 from antitesting.errors import UndefinedTestNameError
+from antitesting.specification import Specification
 
 
 class PseudoItem:
@@ -40,7 +40,10 @@ def test_check_unique_test_names_bad_way():
 
     real_tests = [PseudoItem(item_name) for item_name in ('kek', 'mek')]
 
-    with pytest.raises(UndefinedTestNameError, match='There is no test named "cheburek". You specified this name in the skip list.'):
+    with pytest.raises(
+        UndefinedTestNameError,
+        match=re.escape('There is no test named "cheburek". You specified this name in the skip list.'),
+    ):
         collection.check_unique_test_names(real_tests)
 
 
@@ -57,7 +60,7 @@ def test_check_unique_test_names_in_real_life(forbidding_file_changer):
     new_test_name = 'test_kek'
 
     with forbidding_file_changer([new_test_name]):
-        running_result = subprocess.run(['pytest'], stdout=subprocess.PIPE, stderr=subprocess.PIPE, bufsize=10000)
+        running_result = subprocess.run(['pytest'], check=False, stdout=subprocess.PIPE, stderr=subprocess.PIPE, bufsize=10000)
 
         assert running_result.returncode != 0
 
@@ -99,6 +102,6 @@ def test_collect():
 
 
 def test_import_antitesting_from_antitesting():
-    from antitesting import antitesting as second_antitesting
+    from antitesting import antitesting as second_antitesting  # noqa: PLC0415
 
     assert antitesting is second_antitesting

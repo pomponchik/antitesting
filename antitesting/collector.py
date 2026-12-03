@@ -1,11 +1,11 @@
+from datetime import date
 from pathlib import Path
 from threading import Lock
-from datetime import date
-from typing import Generator, List, Dict, Union
+from typing import Dict, Generator, List, Union
 
-from antitesting.specification import Specification
 from antitesting.errors import UndefinedTestNameError
 from antitesting.protocols.item import ItemProtocol
+from antitesting.specification import Specification
 
 
 class DisabledTestsCollector:
@@ -31,13 +31,7 @@ class DisabledTestsCollector:
         elif isinstance(item, ItemProtocol):
             test_specification = self.tests.get(item.name, None)
 
-        if test_specification is None:
-            return False
-
-        if not test_specification.disabled:
-            return False
-
-        return True
+        return test_specification is not None and test_specification.disabled
 
     def __iter__(self) -> Generator[Specification, None, None]:
         yield from self.tests.values()
@@ -61,21 +55,19 @@ class DisabledTestsCollector:
                 Specification(
                     name=name,
                     date_before_disabled=date.max,
-                )
+                ),
             )
 
     def read_file(self, path: Path) -> None:
         with open(path, 'r', encoding='utf-8') as file:
-            for line in file:
-                line = self.normalize_line(line)
+            for raw_line in file:
+                line = self.normalize_line(raw_line)
                 if line:
                     test_specification = self.convert_line_to_specification(line)
                     self.add_test(test_specification)
 
     def normalize_line(self, line: str) -> str:
-        line = self.cut_line(line)
-        line = line.strip()
-        return line
+        return self.cut_line(line).strip()
 
     def cut_line(self, line: str) -> str:
         splitted_line = line.split('#')
@@ -120,8 +112,6 @@ class DisabledTestsCollector:
 
     def add_test(self, test_specification: Specification) -> None:
         with self.lock:
-            if test_specification.name not in self.tests:
-                self.tests[test_specification.name] = test_specification
-            else:
-                if self.tests[test_specification.name].date_before_disabled is None:
-                    self.tests[test_specification.name] = test_specification
+            name = test_specification.name
+            if name not in self.tests or self.tests[name].date_before_disabled is None:
+                self.tests[name] = test_specification
