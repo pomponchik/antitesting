@@ -15,16 +15,21 @@ jobs:
       # IMPORTANT: this permission is mandatory for trusted publishing
       id-token: write
     steps:
-      - uses: actions/checkout@v2
+      - uses: actions/checkout@v6
 
-      - name: Set up Python ${{ matrix.python-version }}
-        uses: actions/setup-python@v1
+      - name: Set up Python 3.13
+        uses: actions/setup-python@v6
         with:
-            python-version: ${{ matrix.python-version }}
+          python-version: '3.13'
+
+      - name: Set up uv
+        uses: astral-sh/setup-uv@v7
+        with:
+          enable-cache: true
 
       - name: Install dependencies
         shell: bash
-        run: pip install -r requirements_dev.txt
+        run: uv pip install --system -r requirements_dev.txt
 
       - name: Build the project
         shell: bash
