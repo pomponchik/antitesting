@@ -99,7 +99,7 @@ def _can_walk_recursive_glob(root: Path, hidden_patterns: Sequence[str]) -> bool
     ancestors: List[Tuple[int, int]] = []
     seen: Set[Tuple[int, int]] = set()
     shared_parents: Set[Tuple[int, int]] = set()
-    with suppress(OSError, RuntimeError):
+    try:
         higher = {_directory_identity(parent) for parent in root.resolve().parents}
         for directory, subdirs, _ in walk(root, followlinks=True):
             path = Path(directory)
@@ -118,8 +118,9 @@ def _can_walk_recursive_glob(root: Path, hidden_patterns: Sequence[str]) -> bool
             ancestors.append(identity)
             # Globs expand hidden directories only for explicitly dotted components.
             subdirs[:] = [name for name in subdirs if not name.startswith('.') or any(fnmatch(name, part) for part in hidden_patterns)]
-        return True
-    return False
+    except (OSError, RuntimeError):
+        return False
+    return True
 
 
 def _can_expand_recursive_glob(root: Path, pattern: str, selected: Set[Path]) -> bool:
