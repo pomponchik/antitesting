@@ -43,6 +43,7 @@ antitesting = "antitesting.plugin"
 [tool.coverage.run]
 source = ['antitesting']
 omit = ['*tests*']
+branch = '${ANTITESTING_COVERAGE_BRANCH-false}'
 parallel = '${ANTITESTING_COVERAGE_PARALLEL-false}'
 
 [tool.ruff]
