@@ -48,14 +48,17 @@ jobs:
       shell: bash
       run: uv pip list --system
 
-    - name:  Create a file for tests
-      run: |
-        python scripts/run_before_tests.py
-        cat examples/forbidding_file.txt
-      shell: bash
-
     - name: Run tests and show coverage on the command line
-      run: coverage run --source=antitesting --omit="*tests*" -m pytest --cache-clear --assert=plain && coverage report -m
+      shell: bash
+      env:
+        ANTITESTING_COVERAGE_PARALLEL: 'true'
+        COVERAGE_FILE: ${{ github.workspace }}/.coverage
+      run: |
+        coverage_startup="$(python -c 'import sysconfig; print(sysconfig.get_path("purelib"))')/antitesting_coverage_startup.pth"
+        printf '%s\n' "import os; os.getenv('COVERAGE_PROCESS_START') and __import__('coverage').process_startup()" > "$coverage_startup"
+        COVERAGE_PROCESS_START="$PWD/pyproject.toml" coverage run -m pytest --cache-clear --assert=plain
+        coverage combine
+        coverage report -m
 
     - name: Upload reports to codecov
       env:
