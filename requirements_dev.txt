@@ -1,7 +1,11 @@
-pytest==7.4.3
-coverage==7.6.1
+pytest==7.4.3; python_version < '3.14'
+pytest==9.2.0; python_version >= '3.14'
+pytest-xdist==3.6.1; python_version < '3.9'
+pytest-xdist==3.8.0; python_version >= '3.9'
+coverage==7.6.1; python_version < '3.14'
+coverage==7.18.0; python_version >= '3.14'
 build==1.2.2.post1
 twine==6.1.0
 mypy==1.14.1
-ruff==0.9.9
+ruff==0.14.6
 mutmut==3.2.3

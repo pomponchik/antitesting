@@ -7,38 +7,74 @@ jobs:
   build:
 
     runs-on: ${{ matrix.os }}
+    env:
+      ANTITESTING_COVERAGE_PARALLEL: 'true'
+      COVERAGE_FILE: ${{ github.workspace }}/.coverage
     strategy:
       matrix:
         os: [macos-latest, ubuntu-latest, windows-latest]
-        python-version: ['3.8', '3.9', '3.10', '3.11', '3.12', '3.13']
+        python-version: ['3.8', '3.9', '3.10', '3.11', '3.12', '3.13', '3.14', '3.14t', '3.15', '3.15t']
+        exclude:
+          - os: ubuntu-latest
+            python-version: '3.8'
+          - os: ubuntu-latest
+            python-version: '3.9'
+        include:
+          - os: ubuntu-24.04
+            python-version: '3.8'
+          - os: ubuntu-24.04
+            python-version: '3.9'
 
     steps:
-    - uses: actions/checkout@v2
+    - uses: actions/checkout@v6
     - name: Set up Python ${{ matrix.python-version }}
-      uses: actions/setup-python@v3
+      uses: actions/setup-python@v6
       with:
-          python-version: ${{ matrix.python-version }}
+        python-version: ${{ matrix.python-version }}
+        allow-prereleases: true
+        check-latest: ${{ startsWith(matrix.python-version, '3.15') }}
+
+    - name: Set up uv
+      uses: astral-sh/setup-uv@v7
+      with:
+        enable-cache: true
 
     - name: Install the library
       shell: bash
-      run: pip install .
+      run: uv pip install --system .
 
     - name: Install dependencies
       shell: bash
-      run: pip install -r requirements_dev.txt
+      run: uv pip install --system -r requirements_dev.txt
 
     - name: Print all libs
       shell: bash
-      run: pip list
+      run: uv pip list --system
 
-    - name:  Create a file for tests
-      run: |
-        python scripts/run_before_tests.py
-        cat examples/forbidding_file.txt
+    - name: Enable coverage in subprocesses
       shell: bash
+      run: |
+        coverage_startup="$(python -c 'import sysconfig; print(sysconfig.get_path("purelib"))')/antitesting_coverage_startup.pth"
+        printf '%s\n' "import os; os.getenv('COVERAGE_PROCESS_START') and __import__('coverage').process_startup()" > "$coverage_startup"
 
-    - name: Run tests and show coverage on the command line
-      run: coverage run --source=antitesting --omit="*tests*" -m pytest --cache-clear --assert=plain && coverage report -m
+    - name: Check line coverage
+      shell: bash
+      run: |
+        coverage erase
+        COVERAGE_PROCESS_START="$PWD/pyproject.toml" coverage run -m pytest -n auto --cache-clear --assert=plain
+        coverage combine
+        coverage report -m --fail-under=100
+
+    - name: Check branch coverage
+      shell: bash
+      env:
+        ANTITESTING_COVERAGE_BRANCH: 'true'
+        COVERAGE_FILE: ${{ runner.temp }}/antitesting.coverage
+      run: |
+        coverage erase
+        COVERAGE_PROCESS_START="$PWD/pyproject.toml" coverage run -m pytest -n auto --cache-clear --assert=plain
+        coverage combine
+        coverage report -m --fail-under=100
 
     - name: Upload reports to codecov
       env:
@@ -48,4 +84,4 @@ jobs:
         curl -Os https://uploader.codecov.io/latest/linux/codecov
         find . -iregex "codecov.*"
         chmod +x codecov
-        ./codecov -t ${CODECOV_TOKEN}
+        ./codecov -t "$CODECOV_TOKEN"
