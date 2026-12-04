@@ -36,4 +36,12 @@ import antitesting  # If you use static type analyzers like mypy, importing usin
 antitesting("disabled_tests.txt")
 ```
 
-The `disabled_tests.txt` file that we created contains the names of the tests that we want to disable. This is equivalent to putting a  [`skip`](https://docs.pytest.org/en/latest/how-to/skipping.html#skipping-test-functions) decorator on each of them, but it does not require getting into the source code of the tests and saves you time. You could also see the dates in the file in the format `DD.MM.YYYY`. If there is a date in this format in the line with the test name, the test will be ignored only until that date, and after that it will become available. If necessary, you can accompany the lines with comments separated by sharps ("#").
+Pytest reports the tests listed in `disabled_tests.txt` as skipped. A function name matches every test with that name across files, including all parameter combinations. To skip a particular parameter combination, use its name as shown by pytest, such as `test_1[case]`.
+
+Dates use the format `DD.MM.YYYY`. The date in an entry is the last day the test is skipped. An entry without a date disables the test indefinitely. Pass several filenames as separate arguments to `antitesting()` to combine them. When the same entry occurs more than once, the latest date wins, with an indefinite ban taking precedence. Use `#` for comments outside parameter IDs.
+
+During a full collection, an entry with an unknown test name raises an error. When you target a file or node ID or use a pytest selection filter, the list applies to the tests in that selection.
+
+A subproject with its own collection root validates names from its local lists. Entries inherited from a parent `conftest.py` or its declared plugins apply to any matching tests collected in the subproject.
+
+With `--pyargs`, a `testpaths` entry such as `tests` can name an importable package. An explicit filesystem selection is treated as selective when `testpaths` contains such an entry. The spelling `./tests` identifies a filesystem path.
