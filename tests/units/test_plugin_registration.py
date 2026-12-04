@@ -64,6 +64,15 @@ def test_plugin_module_aliases_follow_the_current_registration(tmp_path: Path, r
     assert sources == {owner, HookOwner(module.__name__, id(module)), *aliases}
 
 
+def test_plugin_sources_keeps_the_alias_of_an_unnamed_module() -> None:
+    """Use the registration alias when the module supplies no usable name."""
+    module = ModuleType('policy')
+    module.__dict__['__name__'] = None
+    owner = HookOwner('policy_alias', id(module))
+
+    assert _plugin_sources({owner: module}, [owner], {}, {owner.name: owner}, {}) == {owner, owner.name}
+
+
 @pytest.mark.parametrize('absolute', [True, False], ids=['registered-configuration-path', 'ordinary-alias'])
 def test_plugin_sources_recognizes_only_absolute_conftest_aliases(tmp_path: Path, absolute: bool) -> None:
     """Recover a conftest's path from its registered name even if its module is gone."""
@@ -215,3 +224,25 @@ def test_legacy_registration_recovers_a_name_from_the_active_frame(
     _record_legacy_plugin_registration(plugin, manager)
 
     record.assert_called_once_with(plugin, 'registered_alias', manager)
+
+
+@pytest.mark.parametrize('source', ['manager', 'invalid-frame-name', 'unrelated-frame', 'unknown-object'])
+def test_legacy_registration_uses_the_next_available_name(
+    source: str, manager: Mock, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Prefer the manager's name, then use the module when trusted frame metadata is unavailable."""
+    plugin = object() if source == 'unknown-object' else ModuleType('policy_module')
+    manager.get_name.return_value = 'registered_alias' if source == 'manager' else None
+    context = {'self': manager, 'ret': 42} if source == 'invalid-frame-name' else {'self': object(), 'ret': 'foreign_alias'}
+    frame = None if source == 'unknown-object' else SimpleNamespace(f_locals=context)
+    monkeypatch.setattr('antitesting.plugin._registration_frame', Mock(return_value=frame))
+    record = Mock()
+    monkeypatch.setattr('antitesting.plugin._record_plugin_registration', record)
+
+    _record_legacy_plugin_registration(plugin, manager)
+
+    if source == 'unknown-object':
+        record.assert_not_called()
+    else:
+        expected = 'registered_alias' if source == 'manager' else 'policy_module'
+        record.assert_called_once_with(plugin, expected, manager)

@@ -127,6 +127,23 @@ def test_executing_hook_owner_matches_the_active_wrapper(field: str, wrapped: bo
     assert _executing_hook_owner(caller, hook_frame) == HookOwner('active', id(plugin))
 
 
+def test_executing_hook_owner_falls_back_when_no_teardown_matches() -> None:
+    """Retain the current hook implementation when the active generator has no matching teardown."""
+    def hook() -> Iterator[None]:
+        yield
+
+    generator = cast(GeneratorType, hook())
+    hook_frame = generator.gi_frame
+    assert hook_frame is not None
+    plugin = object()
+    implementation = SimpleNamespace(function=hook, plugin_name='active', plugin=plugin)
+    caller = _frame('pluggy._callers', 'run_hooks', locals_={
+        'gen': generator, 'hook_impl': implementation, 'teardowns': [hook()],
+    })
+
+    assert _executing_hook_owner(caller, hook_frame) == HookOwner('active', id(plugin))
+
+
 @pytest.mark.parametrize('loader', ['pluggy', 'pluggy._manager'])
 def test_registration_source_recognizes_only_the_entry_point_loader(current_frame: Mock, loader: str) -> None:
     """Find the real entry point even when unrelated frames contain lookalike locals."""
@@ -135,7 +152,8 @@ def test_registration_source_recognizes_only_the_entry_point_loader(current_fram
     decoy = SimpleNamespace(name='decoy', dist=object())
     actual = _frame(loader, 'load_setuptools_entrypoints', locals_={'ep': entry})
     helper = _frame('policy.helper', 'configure', actual)
-    unrelated_loader = _frame('helper', 'load_setuptools_entrypoints', helper, locals_={'ep': decoy})
+    incomplete = _frame(loader, 'load_setuptools_entrypoints', helper)
+    unrelated_loader = _frame('helper', 'load_setuptools_entrypoints', incomplete, locals_={'ep': decoy})
     unrelated_hook = _frame('pluggy._manager', 'run_hooks', unrelated_loader, locals_={'ep': decoy})
     current_frame.return_value = SimpleNamespace(f_back=unrelated_hook)
 
@@ -175,6 +193,21 @@ def test_registration_source_uses_the_declaring_plugins_registration(
     monkeypatch.setattr('antitesting.proxy_module._registration_frame', Mock(return_value=SimpleNamespace(f_back=declaring)))
 
     assert _registration_source(object()) == HookOwner(alias or module.__name__, id(module))
+
+
+@pytest.mark.parametrize('is_module', [True, False], ids=['unnamed-module', 'nonmodule'])
+def test_registration_source_ignores_incomplete_declarations(monkeypatch: pytest.MonkeyPatch, is_module: bool) -> None:
+    """Keep looking for the source when a declaration supplies no identifiable owner."""
+    module = ModuleType('declaring_plugin')
+    module.__dict__['__name__'] = None
+    manager = SimpleNamespace(get_name=lambda _candidate: None)
+    caller = _frame('policy.helper', 'configure')
+    declaring = _frame('_pytest.config', 'consider_module', caller, locals_={
+        'mod': module if is_module else object(), 'self': manager,
+    })
+    monkeypatch.setattr('antitesting.proxy_module._registration_frame', Mock(return_value=SimpleNamespace(f_back=declaring)))
+
+    assert _registration_source(object()) == 'policy.helper'
 
 
 @pytest.mark.parametrize('infra', ['pluggy', 'pluggy._manager', 'pytest.helpers'])

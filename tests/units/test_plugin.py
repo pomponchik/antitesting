@@ -1,29 +1,53 @@
 import os
 from pathlib import Path
 from types import SimpleNamespace
-from typing import Callable, Iterator, List, Optional, Tuple, Type, cast
+from typing import Callable, Dict, Iterator, List, Optional, Tuple, Type, cast
 from unittest.mock import Mock
 
 import pytest
+from _pytest.doctest import DoctestItem
 from _pytest.nodes import Node
 from _pytest.python import Package
+from pluggy import Result
 
 from antitesting.collector import DisabledTestsCollector
 from antitesting.plugin import (
     _can_expand_recursive_glob,
     _can_walk_recursive_glob,
     _collected_text_doctests,
+    _discovered,
     _full_collection_root,
     _install_collection_observer,
     _looks_like_module,
     _node_path,
+    _ObservedFileCollectors,
     _PythonModules,
     _report_children,
     _reported_collection_path,
+    pytest_collection,
     pytest_collection_modifyitems,
     pytest_itemcollected,
     pytest_runtest_setup,
 )
+
+
+@pytest.fixture
+def legacy_collection_observer(monkeypatch: pytest.MonkeyPatch) -> Iterator[Tuple[Callable[..., None], Dict[Path, bool]]]:
+    """Capture the observer that receives collection hooks from pytest's older file API."""
+    manager = Mock(spec=pytest.PytestPluginManager)
+    manager.is_registered.return_value = True
+    session = Mock(spec=pytest.Session, config=Mock(pluginmanager=manager))
+    install = Mock()
+    monkeypatch.setattr('antitesting.plugin._install_collection_observer', install)
+    collection = pytest_collection(session)
+    with monkeypatch.context() as legacy:
+        legacy.delattr(pytest, 'Directory', raising=False)
+        next(collection)
+
+    try:
+        yield install.call_args.args[1], _discovered[session]
+    finally:
+        collection.close()
 
 
 def test_legacy_node_uses_fspath_for_collection(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -250,6 +274,49 @@ def test_recursive_glob_with_unselected_directory_is_not_walked(tmp_path: Path, 
     walk.assert_not_called()
 
 
+@pytest.mark.parametrize('leaves_root', [False, True], ids=['back-to-root', 'up-to-parent'])
+def test_recursive_walk_rejects_ancestor_links_without_filesystem_symlinks(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, leaves_root: bool,
+) -> None:
+    """Reject an ancestor link using the identities a filesystem walk would report."""
+    root = tmp_path / 'tests'
+    root.mkdir()
+    link = root / 'link'
+    identities = {root: (1, 1), link: (1, 2) if leaves_root else (1, 1), tmp_path: (1, 2)}
+    monkeypatch.setattr('antitesting.plugin._directory_identity', lambda path: identities.get(path, (1, 0)))
+    monkeypatch.setattr('antitesting.plugin.walk', Mock(return_value=[(root, ['link'], []), (link, [], [])]))
+
+    assert _can_walk_recursive_glob(root, ()) is False
+
+
+@pytest.mark.parametrize('repeat_parent', [False, True], ids=['shared-child', 'shared-parent-of-shared-child'])
+def test_recursive_walk_prunes_shared_subtrees_without_filesystem_symlinks(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, repeat_parent: bool,
+) -> None:
+    """Prune a duplicate subtree and reject a repeated parent of a shared descendant."""
+    root = tmp_path / 'tests'
+    root.mkdir()
+    parent = root / 'parent'
+    original = parent / 'original'
+    duplicate = parent / 'duplicate'
+    alias = root / 'alias'
+    identities = {root: (1, 1), parent: (1, 2), alias: (1, 2), original: (1, 3), duplicate: (1, 3)}
+    skipped_subdirs = ['unvisited']
+    directories: List[Tuple[Path, List[str], List[str]]] = [
+        (root, ['parent', 'alias'] if repeat_parent else ['parent'], []),
+        (parent, ['original', 'duplicate'], []),
+        (original, [], []),
+        (duplicate, skipped_subdirs, []),
+    ]
+    if repeat_parent:
+        directories.append((alias, [], []))
+    monkeypatch.setattr('antitesting.plugin._directory_identity', lambda path: identities.get(path, (1, 0)))
+    monkeypatch.setattr('antitesting.plugin.walk', Mock(return_value=directories))
+
+    assert _can_walk_recursive_glob(root, ()) is (not repeat_parent)
+    assert skipped_subdirs == []
+
+
 @pytest.mark.parametrize('error', [
     pytest.param(PermissionError, id='permission-error'),
     pytest.param(RuntimeError, id='resolution-error'),
@@ -280,6 +347,14 @@ def test_incomplete_doctest_report_cannot_confirm_collection(
     is_doctest.assert_not_called()
 
 
+@pytest.mark.parametrize('doctest', [True, False], ids=['doctest-item', 'custom-item'])
+def test_nonempty_text_report_requires_a_doctest_item(doctest: bool) -> None:
+    """Require an actual doctest item when a text collector reports nonempty children."""
+    children = [Mock(spec=DoctestItem if doctest else pytest.Item)]
+
+    assert _collected_text_doctests(Mock(spec=pytest.File), children) is doctest
+
+
 def test_report_observation_preserves_custom_result_iterator() -> None:
     """Leave a custom one-shot report iterator available for pytest to consume."""
     item = Mock(spec=pytest.Item)
@@ -295,6 +370,82 @@ def test_report_observation_preserves_custom_result_iterator() -> None:
 
     assert list(results) == [item]
     assert observed is None
+
+
+def test_legacy_file_collectors_observe_nodes_only_when_read() -> None:
+    """Preserve sequence operations while observing indexed and iterated collector nodes."""
+    nodes = [Mock(spec=Node), Mock(spec=Node)]
+    observe = Mock(side_effect=lambda node: node)
+    collectors = _ObservedFileCollectors(nodes, observe)
+
+    assert repr(collectors) == repr(nodes)
+    assert len(collectors) == 2
+    assert collectors
+    assert not collectors[:0]
+    assert nodes[1] in collectors
+    observe.assert_not_called()
+
+    assert collectors[0] is nodes[0]
+    tail = collectors[1:]
+    assert isinstance(tail, _ObservedFileCollectors)
+    assert list(tail) == nodes[1:]
+    assert observe.call_args_list == [((node,), {}) for node in nodes]
+
+
+@pytest.mark.parametrize('lazy', [False, True], ids=['list', 'iterator'])
+def test_legacy_file_observer_tracks_the_requested_path(
+    legacy_collection_observer: Tuple[Callable[..., None], Dict[Path, bool]], tmp_path: Path, lazy: bool,
+) -> None:
+    """Confirm the requested file only after the aliased collector publishes a passing report."""
+    after, discovered = legacy_collection_observer
+    path = tmp_path / 'tests.check'
+    alternate = Mock(spec=pytest.File, path=tmp_path / 'alternate.check')
+    nodes = [alternate, Mock(spec=pytest.File, path=path)]
+    outcome = Result(iter(nodes) if lazy else nodes, None)
+    after(outcome, 'pytest_collect_file', (), {'file_path': path})
+    assert list(outcome.get_result()) == nodes
+
+    failed = SimpleNamespace(failed=True, passed=False, result=[])
+    after(Result(failed, None), 'pytest_make_collect_report', (), {'collector': alternate})
+    after(Result(None, None), 'pytest_collectreport', (), {'report': failed})
+    assert discovered == {}
+
+    passed = SimpleNamespace(failed=False, passed=True, result=[])
+    after(Result(passed, None), 'pytest_make_collect_report', (), {'collector': alternate})
+    assert discovered == {}
+    after(Result(None, None), 'pytest_collectreport', (), {'report': passed})
+    assert discovered == {path: True}
+
+
+def test_legacy_observer_leaves_required_file_collectors_alone(
+    legacy_collection_observer: Tuple[Callable[..., None], Dict[Path, bool]], tmp_path: Path,
+) -> None:
+    """Leave Python collectors to provide their own collection evidence."""
+    after, discovered = legacy_collection_observer
+    collectors = iter((Mock(spec=pytest.Module, path=tmp_path / 'custom.py'),))
+    outcome = Result(collectors, None)
+
+    after(outcome, 'pytest_collect_file', (), {'path': tmp_path / 'test_case.py'})
+
+    assert outcome.get_result() is collectors
+    assert discovered == {}
+
+
+def test_legacy_observer_remembers_only_directories_from_the_ignore_hook(
+    legacy_collection_observer: Tuple[Callable[..., None], Dict[Path, bool]], tmp_path: Path,
+) -> None:
+    """Record a permitted directory as discovered pending its collection report."""
+    after, discovered = legacy_collection_observer
+    directory = tmp_path / 'tests'
+    directory.mkdir()
+    file_path = directory / 'test_case.py'
+    file_path.touch()
+
+    after(Result(False, None), 'pytest_ignore_collect', (), {'path': directory})
+    after(Result(False, None), 'pytest_ignore_collect', (), {'collection_path': file_path})
+    after(Result(True, None), 'pytest_ignore_collect', (), {'collection_path': tmp_path})
+
+    assert discovered == {directory: False}
 
 
 def test_virtual_collector_cannot_confirm_a_filesystem_path(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -386,12 +537,14 @@ def test_nodeid_does_not_prove_its_parent_was_collected(
     assert _full_collection_root(cast(pytest.Config, config), observed, discovered_paths=reports) == tmp_path
 
 
-@pytest.mark.skipif(not hasattr(pytest, 'Directory'), reason='requires pytest directory collection reports')
 @pytest.mark.parametrize('directory_reported', [True, False], ids=['directory-reported', 'node-reported-only'])
 def test_overlapping_nodeid_preserves_only_reported_directory_selection(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, directory_reported: bool,
 ) -> None:
-    """Require a directory report when pytest can suppress a broad overlapping argument."""
+    """Require a directory report when pytest can suppress a broad overlapping argument.
+
+    Enable the directory-report capability in the isolated call on older pytest too.
+    """
     monkeypatch.chdir(tmp_path)
     tests = tmp_path / 'tests'
     tests.mkdir()
@@ -404,9 +557,29 @@ def test_overlapping_nodeid_preserves_only_reported_directory_selection(
     )
     reports = {tests: True} if directory_reported else {}
 
-    assert _full_collection_root(cast(pytest.Config, config), (target,), discovered_paths=reports) == (
-        tmp_path if directory_reported else None
+    with monkeypatch.context() as modern:
+        modern.setattr(pytest, 'Directory', pytest.Collector, raising=False)
+        assert _full_collection_root(cast(pytest.Config, config), (target,), discovered_paths=reports) == (
+            tmp_path if directory_reported else None
+        )
+
+
+def test_collected_item_outside_selection_does_not_confirm_the_configured_directory(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Keep an item reported outside the chosen directory from proving full collection."""
+    monkeypatch.chdir(tmp_path)
+    expected = tmp_path / 'selected' / 'expected'
+    expected.mkdir(parents=True)
+    args = ['selected']
+    config = SimpleNamespace(
+        rootpath=tmp_path, args=args, getoption={'file_or_dir': args}.get,
+        getini=lambda _name: ['selected/expected'],
+        pluginmanager=Mock(spec=pytest.PytestPluginManager),
     )
+    outside = tmp_path / 'elsewhere' / 'test_case.py'
+
+    assert _full_collection_root(cast(pytest.Config, config), [outside]) is None
 
 
 @pytest.mark.skipif(os.name == 'nt', reason='colon is not a valid Windows path component')
