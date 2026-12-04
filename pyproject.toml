@@ -40,6 +40,11 @@ antitesting = "antitesting.plugin"
 [tool.setuptools.package-data]
 "antitesting" = ["py.typed"]
 
+[tool.coverage.run]
+source = ['antitesting']
+omit = ['*tests*']
+parallel = '${ANTITESTING_COVERAGE_PARALLEL-false}'
+
 [tool.ruff]
 lint.ignore = [
     'E501', 'E712', 'PTH123', 'PTH118', 'PLR2004', 'PTH107', 'SIM105',
