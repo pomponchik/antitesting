@@ -7,6 +7,9 @@ jobs:
   build:
 
     runs-on: ${{ matrix.os }}
+    env:
+      ANTITESTING_COVERAGE_PARALLEL: 'true'
+      COVERAGE_FILE: ${{ github.workspace }}/.coverage
     strategy:
       matrix:
         os: [macos-latest, ubuntu-latest, windows-latest]
@@ -48,17 +51,30 @@ jobs:
       shell: bash
       run: uv pip list --system
 
-    - name: Run tests and show coverage on the command line
+    - name: Enable coverage in subprocesses
       shell: bash
-      env:
-        ANTITESTING_COVERAGE_PARALLEL: 'true'
-        COVERAGE_FILE: ${{ github.workspace }}/.coverage
       run: |
         coverage_startup="$(python -c 'import sysconfig; print(sysconfig.get_path("purelib"))')/antitesting_coverage_startup.pth"
         printf '%s\n' "import os; os.getenv('COVERAGE_PROCESS_START') and __import__('coverage').process_startup()" > "$coverage_startup"
+
+    - name: Check line coverage
+      shell: bash
+      run: |
+        coverage erase
         COVERAGE_PROCESS_START="$PWD/pyproject.toml" coverage run -m pytest --cache-clear --assert=plain
         coverage combine
-        coverage report -m
+        coverage report -m --fail-under=100
+
+    - name: Check branch coverage
+      shell: bash
+      env:
+        ANTITESTING_COVERAGE_BRANCH: 'true'
+        COVERAGE_FILE: ${{ runner.temp }}/antitesting.coverage
+      run: |
+        coverage erase
+        COVERAGE_PROCESS_START="$PWD/pyproject.toml" coverage run -m pytest --cache-clear --assert=plain
+        coverage combine
+        coverage report -m --fail-under=100
 
     - name: Upload reports to codecov
       env:
