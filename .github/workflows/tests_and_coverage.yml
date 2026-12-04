@@ -61,7 +61,7 @@ jobs:
       shell: bash
       run: |
         coverage erase
-        COVERAGE_PROCESS_START="$PWD/pyproject.toml" coverage run -m pytest --cache-clear --assert=plain
+        COVERAGE_PROCESS_START="$PWD/pyproject.toml" coverage run -m pytest -n auto --cache-clear --assert=plain
         coverage combine
         coverage report -m --fail-under=100
 
@@ -72,7 +72,7 @@ jobs:
         COVERAGE_FILE: ${{ runner.temp }}/antitesting.coverage
       run: |
         coverage erase
-        COVERAGE_PROCESS_START="$PWD/pyproject.toml" coverage run -m pytest --cache-clear --assert=plain
+        COVERAGE_PROCESS_START="$PWD/pyproject.toml" coverage run -m pytest -n auto --cache-clear --assert=plain
         coverage combine
         coverage report -m --fail-under=100
 
